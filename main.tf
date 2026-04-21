@@ -1,7 +1,7 @@
 data "aws_ami" "ubuntu" {
   most_recent = true
 
-  owners = ["099720109477"] # Canonical (Ubuntu)
+  owners = ["099720109477"]
 
   filter {
     name   = "name"
@@ -35,13 +35,6 @@ resource "aws_security_group" "web_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  ingress {
-    from_port   = 3000
-    to_port     = 3000
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
   tags = {
     Name = "web-sg"
   }
@@ -49,45 +42,51 @@ resource "aws_security_group" "web_sg" {
 
 # EC2 Instance
 resource "aws_instance" "web" {
-  ami = data.aws_ami.ubuntu.id
+  ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   vpc_security_group_ids = [aws_security_group.web_sg.id]
 
   user_data = <<-EOF
               #!/bin/bash
 
-              # Update system
+              exec > /var/log/user-data.log 2>&1
+
+              export DEBIAN_FRONTEND=noninteractive
+
               apt update -y
+              apt install -y git docker.io
 
-              # Install Git + curl
-              apt install -y git curl
+              systemctl start docker
+              systemctl enable docker
 
-              # Install Node.js 18
-              curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
-              apt install -y nodejs
-
-              # Install PM2
-              npm install -g pm2
+              usermod -aG docker ubuntu
 
               # Switch to ubuntu user
               su - ubuntu <<'EOL'
 
               cd ~
 
+              # Clean previous repo if exists
+              rm -rf React-Travel-app
+
               git clone https://github.com/PasinduJayasekara/React-Travel-app.git
 
               cd React-Travel-app
 
-              npm install
-              npm run build
+              # Clean previous containers/images (important)
+              docker stop $(docker ps -aq) 2>/dev/null || true
+              docker rm $(docker ps -aq) 2>/dev/null || true
 
-              pm2 start "npm start -- -H 0.0.0.0" --name "next-app"
-              pm2 save
+              # Build image
+              docker build -t nextjs-app .
+
+              # Run container (port 80 → 3000)
+              docker run -d -p 80:3000 --name nextjs-container nextjs-app
 
               EOL
               EOF
 
   tags = {
-    Name = "Terraform-NextJS-Server"
+    Name = "Terraform-NextJS-Docker-Server"
   }
 }
